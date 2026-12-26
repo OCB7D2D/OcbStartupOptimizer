@@ -33,7 +33,7 @@ Only clone or download the repo if you know what you do!
 
 ## Changelog
 
-### Unreleased
+### Version 1.3.0
 
 - Update for 7 Days to Die V3.4, with a rebuilt DLL for this game version
 - Keep the mod bundle in place if swapping in the optimized one fails

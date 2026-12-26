@@ -1,7 +1,16 @@
+/cmd-history.txt
 /AssetsTools.NET.dll
 /Export
 /ExportTest
 /Models
 /build
 /.vs
+.vstags
 *.pdb
+/node_modules
+/package*.json*
+/translate.*
+!/translate.pl
+!/translate.bat
+*.key
+.env

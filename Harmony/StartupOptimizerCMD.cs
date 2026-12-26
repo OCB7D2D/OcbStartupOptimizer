@@ -5,18 +5,19 @@ using System.IO;
 public class StartupOptimizerCMD : ConsoleCmdAbstract
 {
 
-    private static readonly string info = "StartupOptimizer";
-    public override string[] GetCommands()
+    public override string[] getCommands()
     {
-        return new string[2] { info, "optimizer" };
+        return new string[] { "StartupOptimizer", "optimizer" };
     }
+
+    public override string getDescription() =>
+        "Cleanup after OCB Startup Optimizer has ran";
+
+    public override string getHelp() =>
+        "optimizer cleanup: remove the `.org` backups once optimization was successful\n";
 
     public override bool IsExecuteOnClient => false;
     public override bool AllowedInMainMenu => true;
-
-    public override string GetDescription() => "Startup Optimizer Helpers";
-
-    public override string GetHelp() => "Use this to cleanup after optimization was successful\n";
 
     public override void Execute(List<string> _params, CommandSenderInfo _senderInfo)
     {
@@ -25,48 +26,60 @@ public class StartupOptimizerCMD : ConsoleCmdAbstract
         {
 
             var bundles = StartupOptimizer.GetAllAssetBundles();
-            long size_before = 0; long size_after = 0; var removed = 0;
+            long size_before = 0; long size_after = 0;
+            var removed = 0; var failed = 0;
 
             foreach (var bundle in bundles)
             {
                 try
                 {
                     if (!File.Exists(bundle + ".org")) continue;
-                    size_before += new FileInfo(bundle + ".org").Length;
-                    size_after += new FileInfo(bundle).Length;
-                    Log.Out("Deleting {0}", bundle + ".org");
+                    long before = new FileInfo(bundle + ".org").Length;
+                    long after = new FileInfo(bundle).Length;
+                    Output("Deleting {0}", bundle + ".org");
                     File.Delete(bundle + ".org");
+                    size_before += before;
+                    size_after += after;
                     removed += 1;
                 }
                 catch (Exception ex)
                 {
-                    Log.Warning("Failed to delete {0}", bundle + ".org");
-                    Log.Warning("Error given: {0}", ex.Message);
+                    Output("Failed to delete {0}", bundle + ".org");
+                    Output("Error given: {0}", ex.Message);
+                    failed += 1;
                 }
             }
 
-            if (removed == 0)
+            if (removed > 0)
             {
-                Log.Out("Nothing to clean up, all good!");
+                Output("Removed {0} asset bundle backups", removed);
+                Output("Asset Bundle sizes before optimizer: {0}", FormatSize(size_before));
+                Output("Asset Bundle sizes after optimizer: {0}", FormatSize(size_after));
             }
-            else
+
+            if (failed > 0)
             {
-                Log.Out("Removed {0} asset bundle backups", removed);
-                string before = FormatSize(size_before);
-                string after = FormatSize(size_after);
-                Log.Out("Asset Bundle sizes before optimizer: {0}", before);
-                Log.Out("Asset Bundle sizes after optimizer: {0}", after);
+                Output("Failed to remove {0} asset bundle backups", failed);
+            }
+            else if (removed == 0)
+            {
+                Output("Nothing to clean up, all good!");
             }
 
         }
         else
         {
-            Log.Out("Only `cleanup` command is available");
+            Output("Only `cleanup` command is available");
         }
 
     }
 
-    // Load all suffixes in an array  
+    private static void Output(string format, params object[] args)
+    {
+        SingletonMonoBehaviour<SdtdConsole>.Instance.Output(format, args);
+    }
+
+    // Load all suffixes in an array
     static readonly string[] suffixes =
         { "Bytes", "KB", "MB", "GB", "TB", "PB" };
     public static string FormatSize(Int64 bytes)
@@ -79,18 +92,6 @@ public class StartupOptimizerCMD : ConsoleCmdAbstract
             counter++;
         }
         return string.Format("{0:n1}{1}", number, suffixes[counter]);
-    }
-
-    public override string[] getCommands()
-    {
-        return new string[] {
-            "cleanup"
-        };
-    }
-
-    public override string getDescription()
-    {
-        return "Cleanup after OCB Startup Optimizer has ran";
     }
 
 }

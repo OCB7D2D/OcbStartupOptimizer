@@ -91,7 +91,7 @@ public class StartupOptimizer : IModApi
 
     public void InitMod(Mod mod)
     {
-        Log.Out("OCB Startup Optimizer is loading");
+        Log.Out("[OcbStartupOptimizer] Loading");
 
         List<Tuple<AssetBundleRecompressOperation, long>> tasks =
             new List<Tuple<AssetBundleRecompressOperation, long>>();
@@ -100,7 +100,7 @@ public class StartupOptimizer : IModApi
 
         if (bundles.Count == 0)
         {
-            Log.Out("No asset bundles found, skip optimizer!");
+            Log.Out("[OcbStartupOptimizer] No asset bundles found, skip optimizer!");
             return;
         }
 
@@ -108,11 +108,13 @@ public class StartupOptimizer : IModApi
 
         if (tasks.Count == 0)
         {
-            Log.Out("Found {0} optimized asset bundle(s), all good!", bundles.Count);
+            Log.Out("[OcbStartupOptimizer] Found {0} optimized asset bundle(s), all good!",
+                bundles.Count);
             return;
         }
 
-        Log.Out("Start optimization of {0} asset bundle(s)", tasks.Count);
+        Log.Out("[OcbStartupOptimizer] Start optimization of {0} asset bundle(s)",
+            tasks.Count);
 
         Stopwatch stopWatch = new Stopwatch();
         stopWatch.Start();
@@ -129,23 +131,66 @@ public class StartupOptimizer : IModApi
                 if (op.Item1.isDone) waiting -= 1;
             }
             if (waiting == 0) break;
-            Log.Out(" optimization pending {1}/{2} ({0:0.00}%)",
+            Log.Out("[OcbStartupOptimizer] optimization pending {1}/{2} ({0:0.00}%)",
                 100 * progress / sizes, waiting, tasks.Count);
             Thread.Sleep(400);
         }
 
         stopWatch.Stop();
 
-        Log.Out("Optimization has finished in {0}s",
-            stopWatch.Elapsed.TotalSeconds);
+        // Swap files here rather than in the `completed` callbacks, as
+        // those only run after `InitMod` has returned the main thread
+        int optimized = 0;
+        foreach (var op in tasks)
+        {
+            if (ReplaceWithOptimized(op.Item1)) optimized += 1;
+        }
 
-        Log.Warning("Original asset bundles are still there, just in case!");
-        Log.Warning("Once you verified everything is working, you may");
-        Log.Warning(" execute `optimizer cleanup` in the console");
+        Log.Out("[OcbStartupOptimizer] Optimized {0}/{1} asset bundle(s) in {2}s",
+            optimized, tasks.Count, stopWatch.Elapsed.TotalSeconds);
 
-        // Alternative to complete callback
-        // foreach (var op in tasks) {}
+        if (optimized == 0) return;
 
+        Log.Warning("[OcbStartupOptimizer] Original asset bundles are still there, just in case!");
+        Log.Warning("[OcbStartupOptimizer] Once you verified everything is working, you may");
+        Log.Warning("[OcbStartupOptimizer]  execute `optimizer cleanup` in the console");
+
+    }
+
+    // Move the recompressed bundle in place and keep the original as `.org`
+    private static bool ReplaceWithOptimized(AssetBundleRecompressOperation op)
+    {
+        string path = op.inputPath;
+        string backup = path + ".org";
+        try
+        {
+            if (op.result != AssetBundleLoadResult.Success)
+            {
+                Log.Error("[OcbStartupOptimizer] Error optimizing {0}: {1}",
+                    path, op.humanReadableResult);
+                return false;
+            }
+            // Swaps in one step and overwrites any outdated backup
+            // (e.g. left over from before the mod has been updated)
+            File.Replace(op.outputPath, path, backup);
+            Log.Out("[OcbStartupOptimizer] Optimized {0}", path);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            Log.Error("[OcbStartupOptimizer] Error replacing {0}: {1}", path, ex.Message);
+            try
+            {
+                // Never leave a mod without its asset bundle
+                if (!File.Exists(path) && File.Exists(backup)) File.Move(backup, path);
+                if (File.Exists(path) && File.Exists(op.outputPath)) File.Delete(op.outputPath);
+            }
+            catch (Exception restore)
+            {
+                Log.Error("[OcbStartupOptimizer] Error restoring {0}: {1}", path, restore.Message);
+            }
+            return false;
+        }
     }
 
     public static List<string> GetAllAssetBundles()
@@ -189,9 +234,16 @@ public class StartupOptimizer : IModApi
         {
             try
             {
+                long size;
                 AssetsManager assetsManager = new AssetsManager();
                 BundleFileInstance bundle = assetsManager.LoadBundleFile(file, false);
-                if (!ContainsLZMA(bundle.file)) continue;
+                try
+                {
+                    if (!ContainsLZMA(bundle.file)) continue;
+                    size = bundle.file.bundleHeader6.totalFileSize;
+                }
+                // Release the file handle for every inspected bundle
+                finally { bundle.file.Close(); }
                 // Log.Out("Collected {0}", file);
                 if (File.Exists(file + ".fast"))
                 {
@@ -203,55 +255,15 @@ public class StartupOptimizer : IModApi
                     // Log.Out("Remove old {0}.fast.tmp", file);
                     File.Delete(file + ".fast.tmp");
                 }
-                // Log.Out("Close asset bundle reader");
-                bundle.file.Close();
                 // Log.Out("Starting async bundle recompression");
-                var task = new Tuple<AssetBundleRecompressOperation, long>(
+                ops.Add(new Tuple<AssetBundleRecompressOperation, long>(
                     AssetBundle.RecompressAssetBundleAsync(file,
                         file + ".fast", BuildCompression.LZ4Runtime),
-                    bundle.file.bundleHeader6.totalFileSize);
-                // Register the callback for when complete
-                // Runs a tad bit later than actually expected!?
-                task.Item1.completed += (AsyncOperation obj) =>
-                {
-                    if (task.Item1.result != AssetBundleLoadResult.Success)
-                    {
-                        Log.Error("Error optimizing {0}", task.Item1.inputPath);
-                    }
-                    else try
-                        {
-                            // Move original to backup, if it doesn't exists yet
-                            if (File.Exists(task.Item1.inputPath + ".org") == false)
-                            {
-                                // Log.Out("Moving original to backup location");
-                                File.Move(task.Item1.inputPath, task.Item1.inputPath + ".org");
-                            }
-                            // Otherwise remove the compressed file
-                            else
-                            {
-                                // Log.Warning("Removing original resource");
-                                File.Delete(task.Item1.inputPath);
-                            }
-                            // Move the faster resource file in place now
-                            // Log.Out("Moving compressed file into place");
-                            File.Move(task.Item1.outputPath, task.Item1.inputPath);
-                            Log.Out("Optimized {0}", task.Item1.inputPath);
-                        }
-                        catch (Exception ex)
-                        {
-                            Log.Error("Error with {0}", task.Item1.inputPath);
-                            Log.Error("  result is {0}", task.Item1.result);
-                            if (File.Exists(task.Item1.outputPath))
-                                File.Delete(task.Item1.outputPath);
-                            Log.Error(ex.Message);
-                        }
-                };
-                ops.Add(task);
+                    size));
             }
             catch (Exception ex)
             {
-                Log.Error("Error optimizing {0}", file);
-                Log.Error(ex.Message.ToString());
+                Log.Error("[OcbStartupOptimizer] Error optimizing {0}: {1}", file, ex.Message);
             }
         }
     }

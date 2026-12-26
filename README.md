@@ -36,6 +36,11 @@ Only clone or download the repo if you know what you do!
 ### Unreleased
 
 - Update for 7 Days to Die V3.4, with a rebuilt DLL for this game version
+- Keep the mod bundle in place if swapping in the optimized one fails
+- Replace outdated backups, e.g. after a mod has been updated
+- Release asset bundle files after inspecting them
+- Swap optimized bundles in before the game continues loading
+- Send `optimizer` command replies to the caller and prefix log messages
 
 ### Version 1.2.0
 
